@@ -4,21 +4,33 @@ import 'dart:convert';
 import 'package:logging/logging.dart';
 import 'package:platform_decoder/decoder/decoder.dart';
 import 'package:shelf/shelf.dart';
-import 'package:substrate_metadata/utils/utils.dart';
 
 final logger = Logger('Decoder');
 
 int getLatestSpecVersion(network) {
   if (network == 'enjin-relaychain') {
-    return 1050;
+    return 1063;
   }
   if (network == 'canary-relaychain') {
-    return 1050;
+    return 1063;
   }
   if (network == 'canary' || network == 'canary-matrixchain') {
-    return 1022;
+    return 1031;
   }
-  return 1022;
+  return 1031;
+}
+
+Map<String, dynamic> _formatExtrinsic(String raw, network, specVersion) {
+  final decoded = decodeExtrinsic(raw, network, specVersion);
+  final extrinsic = decoded.toJson();
+  extrinsic['extrinsic_hash'] = computeExtrinsicHash(raw);
+
+  // Backward compatibility: map 'call' to 'calls'
+  if (extrinsic.containsKey('call')) {
+    extrinsic['calls'] = extrinsic['call'];
+  }
+
+  return extrinsic;
 }
 
 Future<dynamic> handleRequest(Request request) async {
@@ -29,12 +41,7 @@ Future<dynamic> handleRequest(Request request) async {
 
   if (body['extrinsic'] != null) {
     try {
-      final Map<String, dynamic> decoded =
-          decodeExtrinsic(body['extrinsic'], network, specVersion);
-      final extrinsic = decoded.toJson();
-      extrinsic['extrinsic_hash'] = extrinsic['hash'];
-
-      return extrinsic;
+      return _formatExtrinsic(body['extrinsic'], network, specVersion);
     } catch (e) {
       logger.warning('Failed to decode extrinsic with reason: $e');
       logger.warning('Extrinsic $network v$specVersion: ${body['extrinsic']}');
@@ -45,12 +52,7 @@ Future<dynamic> handleRequest(Request request) async {
   if (body['extrinsics'] != null) {
     try {
       final extrinsics = (body['extrinsics'] as List).map((e) {
-        final Map<String, dynamic> decoded =
-            decodeExtrinsic(e, network, specVersion);
-        final extrinsic = decoded.toJson();
-        extrinsic['extrinsic_hash'] = extrinsic['hash'];
-
-        return extrinsic;
+        return _formatExtrinsic(e, network, specVersion);
       });
 
       return extrinsics.toList();
@@ -63,13 +65,10 @@ Future<dynamic> handleRequest(Request request) async {
 
   if (body['events'] != null) {
     try {
-      final decoded =
-          (decodeEvents(body['events'], network, specVersion) as List).map((e) {
-        final event = e as Map<String, dynamic>;
-        return event.toJson();
-      });
+      final decoded = decodeEvents(body['events'], network, specVersion);
+      final events = decoded.map((e) => e.toJson()).toList();
 
-      return decoded.toList();
+      return events;
     } catch (e) {
       logger.warning('Failed to decode events with reason: $e');
       logger.warning('Extrinsic $network v$specVersion: ${body['events']}');
